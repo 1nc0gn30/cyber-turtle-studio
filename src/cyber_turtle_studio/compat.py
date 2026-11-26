@@ -99,6 +99,70 @@ def normalize_path(path: Union[str, Path]) -> Path:
     return safe_path(path)
 
 
+def get_export_dir() -> Path:
+    """Return the canonical contained export directory for MCP / API file writes."""
+    env_dir = os.environ.get("CYBER_TURTLE_EXPORT_DIR", "").strip()
+    if env_dir:
+        base = Path(os.path.expanduser(os.path.expandvars(env_dir))).resolve()
+    else:
+        base = (Path(tempfile.gettempdir()) / "cyber-turtle-exports").resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def resolve_export_path(
+    raw_path: Union[str, Path],
+    base_dir: Optional[Union[str, Path]] = None,
+) -> Path:
+    """Resolve an export file path strictly within the sandboxed export directory.
+
+    Rejects null bytes, parent-directory traversal ('..'), and any target that
+    escapes the configured export root (CYBER_TURTLE_EXPORT_DIR or temp export dir).
+    """
+    path_str = str(raw_path).strip()
+    if not path_str or "\x00" in path_str:
+        raise ValueError("Invalid export path: empty or contains null byte.")
+
+    root = (
+        Path(os.path.expanduser(os.path.expandvars(str(base_dir)))).resolve()
+        if base_dir is not None
+        else get_export_dir()
+    )
+    root.mkdir(parents=True, exist_ok=True)
+
+    # Reject explicit traversal segments in raw input
+    parts = Path(path_str.replace("\\", "/")).parts
+    if ".." in parts:
+        raise ValueError(f"Export path traversal rejected: '{path_str}'")
+
+    candidate_raw = Path(os.path.expanduser(os.path.expandvars(path_str)))
+    if candidate_raw.is_absolute():
+        candidate = candidate_raw.resolve()
+    else:
+        candidate = (root / candidate_raw).resolve()
+
+    try:
+        candidate.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(
+            f"Export path '{path_str}' escapes allowed export root '{root}'."
+        ) from exc
+
+    if candidate == root:
+        raise ValueError("Export path must specify a file name inside the export directory.")
+
+    return candidate
+
+
+def sanitize_display_path(path_value: Union[str, Path]) -> str:
+    """Redact user home directory prefixes for safe CLI/diagnostic output."""
+    text = str(path_value)
+    home = str(Path.home())
+    if home and text.startswith(home):
+        return "~" + text[len(home):]
+    return text
+
+
 def ensure_parent_dir(path: Union[str, Path]) -> Path:
     """Ensure that the parent directory for a target path exists."""
     p = safe_path(path)

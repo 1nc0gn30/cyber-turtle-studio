@@ -151,12 +151,21 @@ def test_ui_server_export_endpoints(live_server: str):
 
 
 def test_ui_server_cors_options(live_server: str):
-    """Verify OPTIONS request returns CORS headers."""
-    req = urllib.request.Request(f"{live_server}/api/execute-logo", method="OPTIONS")
+    """Verify OPTIONS request returns CORS headers for allowed exact-port Origin."""
+    req = urllib.request.Request(
+        f"{live_server}/api/execute-logo",
+        method="OPTIONS",
+        headers={"Origin": live_server},
+    )
     with urllib.request.urlopen(req) as resp:
         assert resp.status == 200
         headers = dict(resp.headers)
-        assert headers.get("Access-Control-Allow-Origin") == "http://127.0.0.1"
+        assert headers.get("Access-Control-Allow-Origin") == live_server
+        assert headers.get("Vary") == "Origin"
+        assert headers.get("X-Frame-Options") == "SAMEORIGIN"
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert headers.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+        assert "default-src 'self'" in headers.get("Content-Security-Policy", "")
 
 
 def test_ui_server_404_error(live_server: str):

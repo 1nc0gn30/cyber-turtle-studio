@@ -19,6 +19,24 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from .models import DrawingAST, PathSegment, PathSegmentType, Point2D
 
 
+MAX_GRID_DIM = 120
+MIN_GRID_DIM = 1
+MAX_ARC_SEGMENTS = 64
+
+
+def _validate_grid_dims(rows: int, cols: int, size: float, label: str = "grid") -> Tuple[int, int, float]:
+    r = int(rows)
+    c = int(cols)
+    s = float(size)
+    if r < MIN_GRID_DIM or r > MAX_GRID_DIM:
+        raise ValueError(f"{label} rows={r} out of bounds (must be {MIN_GRID_DIM}..{MAX_GRID_DIM})")
+    if c < MIN_GRID_DIM or c > MAX_GRID_DIM:
+        raise ValueError(f"{label} cols={c} out of bounds (must be {MIN_GRID_DIM}..{MAX_GRID_DIM})")
+    if not math.isfinite(s) or s <= 0.0 or s > 500.0:
+        raise ValueError(f"{label} size={s} out of bounds (must be >0 and <=500)")
+    return r, c, s
+
+
 class TruchetStyle(str, Enum):
     """Visual style classification for Truchet tiles."""
 
@@ -61,6 +79,10 @@ def generate_truchet_tiling(
     Returns:
         Tuple of (DrawingAST, stats_dict).
     """
+    rows, cols, tile_size = _validate_grid_dims(rows, cols, tile_size, label="truchet")
+    arc_segments = int(arc_segments)
+    if arc_segments < 1 or arc_segments > MAX_ARC_SEGMENTS:
+        raise ValueError(f"arc_segments={arc_segments} out of bounds (must be 1..{MAX_ARC_SEGMENTS})")
     if isinstance(style, str):
         try:
             style_enum = TruchetStyle(style.lower())
@@ -273,6 +295,7 @@ def generate_maze_labyrinth(
     Returns:
         Tuple of (DrawingAST, meta_dict).
     """
+    rows, cols, cell_size = _validate_grid_dims(rows, cols, cell_size, label="maze")
     if isinstance(algorithm, str):
         algo_str = algorithm.lower().strip()
         if algo_str in ("recursive_backtracker", "backtracker"):

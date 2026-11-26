@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -20,6 +21,39 @@ from cyber_turtle_studio.models import (
     PathSegmentType,
     Point2D,
 )
+
+_SAFE_HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+_SAFE_RGB_RE = re.compile(
+    r"^rgba?\(\s*(?:\d{1,3}%?\s*,\s*){2}\d{1,3}%?(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$",
+    re.IGNORECASE,
+)
+_SAFE_HSL_RE = re.compile(
+    r"^hsla?\(\s*\d{1,3}(?:\.\d+)?\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$",
+    re.IGNORECASE,
+)
+_SAFE_NAMED_COLOR_RE = re.compile(r"^[a-zA-Z]{3,24}$")
+
+
+def sanitize_svg_color(value: Optional[str], fallback: str = "#00ff66") -> str:
+    """Strictly validate and escape SVG color attributes to prevent XML/XSS injection."""
+    if not value or not isinstance(value, str):
+        return html.escape(fallback, quote=True)
+    cleaned = value.strip()
+    if (
+        cleaned.lower() in ("none", "transparent", "currentcolor")
+        or _SAFE_HEX_RE.match(cleaned)
+        or _SAFE_RGB_RE.match(cleaned)
+        or _SAFE_HSL_RE.match(cleaned)
+        or _SAFE_NAMED_COLOR_RE.match(cleaned)
+    ):
+        return html.escape(cleaned, quote=True)
+    return html.escape(fallback, quote=True)
+
+
+def sanitize_svg_attr(value: Any, fallback: str = "") -> str:
+    """Escape arbitrary text for safe XML/SVG attribute interpolation."""
+    text = fallback if value is None else str(value)
+    return html.escape(text, quote=True)
 
 
 @dataclass(frozen=True)
@@ -241,15 +275,22 @@ class SVGExporter:
         """Render DrawingAST to SVG markup string."""
         raw_bbox = drawing.bounding_box()
         if not raw_bbox.is_valid or (raw_bbox.width == 0 and raw_bbox.height == 0):
-            view_min_x, view_min_y, view_w, view_h = -500, -500, 1000, 1000
+            padded_box = BoundingBox(-500.0, -500.0, 500.0, 500.0)
+            view_min_x, view_min_y, view_w, view_h = -500.0, -500.0, 1000.0, 1000.0
         else:
             padded_box = raw_bbox.pad(self.padding)
             # Invert Y axis for SVG (Cartesian math Y is up, SVG Y is down)
             # We preserve standard Cartesian coordinates by translating / flipping viewBox
             view_min_x = padded_box.min_x
-            view_min_y = padded_box.min_y
+            view_min_y = -padded_box.max_y
             view_w = max(padded_box.width, 10.0)
             view_h = max(padded_box.height, 10.0)
+
+        bg_safe = sanitize_svg_color(self.theme.background, "#05080c")
+        grid_safe = sanitize_svg_color(self.theme.grid_color, "rgba(0, 255, 102, 0.08)") if self.theme.grid_color else None
+        primary_safe = sanitize_svg_color(self.theme.stroke_primary, "#00ff66")
+        secondary_safe = sanitize_svg_color(self.theme.stroke_secondary, "#39ff14")
+        accent_safe = sanitize_svg_color(self.theme.accent_color, "#00ffff")
 
         optimized_elements = self._optimize_paths(drawing.segments)
         total_drawable_length = sum(el["length"] for el in optimized_elements if el["type"] == "path")
@@ -274,16 +315,16 @@ class SVGExporter:
       </feMerge>
     </filter>""")
 
-        if self.show_grid and self.theme.grid_color:
+        if self.show_grid and grid_safe:
             defs_list.append(f"""
     <pattern id="cyber-grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="{self.theme.grid_color}" stroke-width="1"/>
-      <circle cx="0" cy="0" r="1.5" fill="{self.theme.grid_color}"/>
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="{grid_safe}" stroke-width="1"/>
+      <circle cx="0" cy="0" r="1.5" fill="{grid_safe}"/>
     </pattern>""")
 
         # CSS Stylesheet
         css_rules: List[str] = [
-            f"svg {{ background-color: {self.theme.background}; font-family: 'JetBrains Mono', 'Fira Code', monospace; }}",
+            f"svg {{ background-color: {bg_safe}; font-family: 'JetBrains Mono', 'Fira Code', monospace; }}",
             ".turtle-path { stroke-linecap: round; stroke-linejoin: round; }",
         ]
 
@@ -311,13 +352,12 @@ class SVGExporter:
         body_elements: List[str] = []
 
         # Background grid overlay
-        if self.show_grid and self.theme.grid_color:
+        if self.show_grid and grid_safe:
             body_elements.append(
-                f'  <rect x="{view_min_x}" y="{view_min_y}" width="{view_w}" height="{view_h}" fill="url(#cyber-grid)" />'
+                f'  <rect x="{view_min_x:.2f}" y="{view_min_y:.2f}" width="{view_w:.2f}" height="{view_h:.2f}" fill="url(#cyber-grid)" />'
             )
 
         # SVG Groups with Flip transform so +Y is up (standard math/turtle)
-        # We transform around (0, 0) or flip Y
         glow_filter_attr = ' filter="url(#neon-glow)"' if self.show_glow else ""
         anim_class = " animated-path" if self.animated else ""
 
@@ -329,18 +369,18 @@ class SVGExporter:
                 for p in pts[1:]:
                     d_cmds.append(f"L {p.x:.3f} {-p.y:.3f}")
                 d_str = " ".join(d_cmds)
-                stroke_col = el["color"]
-                sw = el["stroke_width"]
-                op = el["opacity"]
+                stroke_col = sanitize_svg_color(el["color"], primary_safe)
+                sw = max(0.05, min(100.0, float(el["stroke_width"])))
+                op = max(0.0, min(1.0, float(el["opacity"])))
                 body_elements.append(
                     f'  <path d="{d_str}" fill="none" stroke="{stroke_col}" stroke-width="{sw:.2f}" '
                     f'stroke-opacity="{op:.2f}" class="turtle-path{anim_class}"{glow_filter_attr} />'
                 )
             elif el_type == "dot":
                 c = el["center"]
-                rad = el["radius"]
-                col = el["color"]
-                op = el["opacity"]
+                rad = max(0.1, min(500.0, float(el["radius"])))
+                col = sanitize_svg_color(el["color"], accent_safe)
+                op = max(0.0, min(1.0, float(el["opacity"])))
                 body_elements.append(
                     f'  <circle cx="{c.x:.3f}" cy="{-c.y:.3f}" r="{rad:.2f}" fill="{col}" '
                     f'fill-opacity="{op:.2f}"{glow_filter_attr} />'
@@ -348,34 +388,35 @@ class SVGExporter:
             elif el_type == "polygon":
                 pts = el["points"]
                 pts_str = " ".join(f"{p.x:.3f},{-p.y:.3f}" for p in pts)
-                fill_c = el["fill_color"]
-                strk_c = el["stroke_color"]
-                sw = el["stroke_width"]
+                fill_c = sanitize_svg_color(el["fill_color"], secondary_safe)
+                strk_c = sanitize_svg_color(el["stroke_color"], primary_safe)
+                sw = max(0.05, min(100.0, float(el["stroke_width"])))
                 body_elements.append(
                     f'  <polygon points="{pts_str}" fill="{fill_c}" stroke="{strk_c}" '
                     f'stroke-width="{sw:.2f}" class="turtle-path" />'
                 )
 
         # Title & Metadata in XML Comments and desc
-        title_escaped = html.escape(drawing.title or "Cyber Turtle Drawing")
+        title_escaped = html.escape(drawing.title or "Cyber Turtle Drawing", quote=True)
+        theme_name_escaped = html.escape(self.theme.name or "Cyber Matrix", quote=True)
         stats = drawing.stats()
 
         svg_out = f"""<?xml version="1.0" encoding="UTF-8"?>
 <!-- Generated by cyber-turtle-studio -->
 <!-- Stats: {stats['line_count']} lines, {stats['total_drawing_length']}mm total length -->
 <svg xmlns="http://www.w3.org/2000/svg"
-     viewBox="{view_min_x:.2f} {-padded_box.max_y:.2f} {view_w:.2f} {view_h:.2f}"
+     viewBox="{view_min_x:.2f} {view_min_y:.2f} {view_w:.2f} {view_h:.2f}"
      width="100%" height="100%"
      shape-rendering="geometricPrecision"
      text-rendering="geometricPrecision">
   <title>{title_escaped}</title>
-  <desc>Synthesized with cyber-turtle-studio | Theme: {self.theme.name}</desc>
+  <desc>Synthesized with cyber-turtle-studio | Theme: {theme_name_escaped}</desc>
   <defs>
     <style type="text/css">
 {css_block}
     </style>{defs_block}
   </defs>
-  <rect x="{view_min_x:.2f}" y="{-padded_box.max_y:.2f}" width="{view_w:.2f}" height="{view_h:.2f}" fill="{self.theme.background}" />
+  <rect x="{view_min_x:.2f}" y="{view_min_y:.2f}" width="{view_w:.2f}" height="{view_h:.2f}" fill="{bg_safe}" />
   <g id="turtle-artwork">
 {chr(10).join(body_elements)}
   </g>

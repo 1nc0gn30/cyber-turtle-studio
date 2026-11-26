@@ -36,6 +36,8 @@ from .compat import (
     read_text_with_fallback,
     safe_delete,
     safe_path,
+    get_export_dir,
+    resolve_export_path,
     write_json_safe,
 )
 from .exporters import (
@@ -159,7 +161,7 @@ def generate_lsystem(
     return _raw_generate_lsystem(cfg, iterations=iterations, seed=seed, palette=palette)
 
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 __author__ = "1nc0gn30"
 __license__ = "MIT"
 

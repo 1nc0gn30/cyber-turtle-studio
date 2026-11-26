@@ -20,6 +20,10 @@ from cyber_turtle_studio.models import (
 from cyber_turtle_studio.turtle_engine import TurtleEngine
 
 
+MAX_ITERATIONS = 14
+MAX_SYMBOLS = 250000
+
+
 def expand_lsystem(
     axiom: str,
     rules: Union[Dict[str, Any], Sequence[LSystemRule]],
@@ -28,9 +32,16 @@ def expand_lsystem(
 ) -> str:
     """Expand an L-System axiom string according to production rules over N iterations.
 
-    Supports deterministic and stochastic rules with probability weights.
+    Supports deterministic and stochastic rules with probability weights, enforcing
+    deterministic iteration and expanded symbol limits against exponential DoS.
     """
-    if iterations <= 0:
+    if iterations < 0 or iterations > MAX_ITERATIONS:
+        raise ValueError(
+            f"L-System iterations {iterations} out of bounds (must be 0..{MAX_ITERATIONS})"
+        )
+    if len(axiom) > MAX_SYMBOLS:
+        raise ValueError(f"L-System axiom exceeds maximum symbol limit ({MAX_SYMBOLS})")
+    if iterations == 0:
         return axiom
 
     rng = random.Random(seed) if seed is not None else random.Random()
@@ -64,18 +75,23 @@ def expand_lsystem(
     current = axiom
     for _ in range(iterations):
         next_chars: List[str] = []
+        running_len = 0
         for ch in current:
             if ch in rule_map:
                 choices = rule_map[ch]
                 if len(choices) == 1:
-                    next_chars.append(choices[0][0])
+                    piece = choices[0][0]
                 else:
-                    # Weighted stochastic selection
                     weights = [w for _, w in choices]
-                    selected = rng.choices(choices, weights=weights, k=1)[0][0]
-                    next_chars.append(selected)
+                    piece = rng.choices(choices, weights=weights, k=1)[0][0]
             else:
-                next_chars.append(ch)
+                piece = ch
+            running_len += len(piece)
+            if running_len > MAX_SYMBOLS:
+                raise ValueError(
+                    f"L-System expansion exceeded maximum symbol limit ({MAX_SYMBOLS})"
+                )
+            next_chars.append(piece)
         current = "".join(next_chars)
 
     return current
@@ -124,8 +140,8 @@ class LSystemInterpreter:
         angle_scale = self.config.angle_scale if self.config.angle_scale > 0 else 1.0
 
         for ch in lstring:
-            # Move forward drawing
-            if ch in ("F", "G"):
+            # Move forward drawing (including '0'/'1' for Pythagoras Tree grammars)
+            if ch in ("F", "G", "0", "1"):
                 engine.forward(step)
             # Move forward without drawing (pen up)
             elif ch == "f":

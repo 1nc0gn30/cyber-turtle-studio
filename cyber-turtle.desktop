@@ -2,19 +2,20 @@
 Version=1.0
 Type=Application
 Name=Cyber Turtle Studio
-GenericName=L-System Fractal & CNC Plotter Engine
-Comment=Logo DSL, L-System Fractal Synthesis, Pen-Plotter Toolpath Optimization & MCP Turtle Workstation
-Exec=/usr/local/bin/cyber-turtle desktop
+GenericName=L-System Fractal & CNC Plotter Workstation
+Comment=Zero-egress L-System fractal synthesizer (28 presets), bounded Logo DSL, 2-Opt TSP optimizer, and CNC G-Code / SVG / Braille workstation.
+Exec=/usr/local/bin/cyber-turtle-studio desktop
+TryExec=/usr/local/bin/cyber-turtle-studio
 Icon=cyber-turtle-studio
 Terminal=false
-Categories=Development;Graphics;VectorGraphics;Education;
+Categories=X-Zoth-Media;Development;Graphics;VectorGraphics;Utility;
 StartupNotify=true
-Actions=CLI;Web;
+Actions=TUI;WebApp;
 
-[Desktop Action CLI]
-Name=Open Cyber Turtle CLI
-Exec=x-terminal-emulator -e "/usr/local/bin/cyber-turtle --help"
+[Desktop Action TUI]
+Name=Launch Cyber Turtle Studio Braille TUI
+Exec=/usr/local/bin/zoth-konsole --title "Cyber Turtle Studio TUI" -- /usr/local/bin/cyber-turtle-studio-tui --once
 
-[Desktop Action Web]
-Name=Open Web UI (Port 8129)
-Exec=/usr/local/bin/cyber-turtle web
+[Desktop Action WebApp]
+Name=Open Local Web Workstation (:8129)
+Exec=xdg-open http://127.0.0.1:8129

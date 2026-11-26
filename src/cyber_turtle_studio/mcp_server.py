@@ -24,13 +24,17 @@ from .catalog import (
     list_presets,
     list_tags,
 )
+from . import __version__
 from .compat import (
     PlatformInfo,
     atomic_write_text,
+    get_export_dir,
     get_platform_info,
     normalize_path,
     read_text_safe,
+    resolve_export_path,
     safe_path,
+    sanitize_display_path,
 )
 from .exporters import (
     ASCIIExporter,
@@ -176,7 +180,7 @@ class MCPServer:
 
     def __init__(self) -> None:
         self.name = "cyber-turtle-studio"
-        self.version = "2.5.0"
+        self.version = __version__
         self.protocol_version = "2024-11-05"
         self.running = False
 
@@ -627,7 +631,8 @@ class MCPServer:
         include_svg = bool(args.get("include_svg", True))
         include_ascii = bool(args.get("include_ascii", False))
         include_gcode = bool(args.get("include_gcode", False))
-        output_path = args.get("output_path")
+        raw_output_path = args.get("output_path")
+        output_path = resolve_export_path(raw_output_path) if raw_output_path else None
 
         ast = execute_logo(script)
         ast.title = "Logo Execution"
@@ -650,7 +655,7 @@ class MCPServer:
         ]
 
         if output_path:
-            res_blocks.append(f"Saved SVG to: {normalize_path(output_path)}\n")
+            res_blocks.append(f"Saved SVG to: {sanitize_display_path(output_path)}\n")
 
         if include_ascii:
             ascii_text = export_ascii(ast, width=50, height=25, mode="braille")
@@ -681,7 +686,8 @@ class MCPServer:
         theme = str(args.get("theme", "cyber_matrix"))
         animate = bool(args.get("animate", False))
         export_fmt = str(args.get("export_format", "svg")).lower()
-        output_path = args.get("output_path")
+        raw_output_path = args.get("output_path")
+        output_path = resolve_export_path(raw_output_path) if raw_output_path else None
 
         from .lsystem_engine import generate_lsystem as _raw_gen
         cfg = LSystemConfig(
@@ -733,7 +739,8 @@ class MCPServer:
         width = int(args.get("width", 1000))
         height = int(args.get("height", 1000))
         padding = float(args.get("padding", 40.0))
-        output_path = args.get("output_path")
+        raw_output_path = args.get("output_path")
+        output_path = resolve_export_path(raw_output_path) if raw_output_path else None
 
         if preset_id:
             ast = generate_pattern(str(preset_id))
@@ -771,7 +778,8 @@ class MCPServer:
         z_up = float(args.get("z_up", 5.0))
         z_down = float(args.get("z_down", 0.0))
         laser_mode = bool(args.get("laser_mode", False))
-        output_path = args.get("output_path")
+        raw_output_path = args.get("output_path")
+        output_path = resolve_export_path(raw_output_path) if raw_output_path else None
 
         if preset_id:
             ast = generate_pattern(str(preset_id))
@@ -865,7 +873,7 @@ class MCPServer:
                 "default_encoding": plat.default_encoding,
             },
             "environment": {
-                "cwd": str(os.getcwd()),
+                "export_root": sanitize_display_path(get_export_dir()),
                 "write_permission": write_ok,
                 "catalog_presets_loaded": len(GLOBAL_REGISTRY.list()),
                 "available_themes": list(THEMES.keys()),

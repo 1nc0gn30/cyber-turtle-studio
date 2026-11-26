@@ -21,6 +21,16 @@ from cyber_turtle_studio.models import (
 )
 
 
+MAX_REPEAT = 10000
+MAX_STEPS = 100000
+MAX_RECURSION_DEPTH = 64
+MAX_CIRCLE_STEPS = 720
+
+
+class _LogoStopSignal(Exception):
+    """Internal control-flow signal raised by Logo 'stop' command."""
+
+
 _MATH_BINOPS = {
     ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b,
     ast.Mult: lambda a, b: a * b, ast.Div: lambda a, b: a / b,
@@ -313,7 +323,12 @@ class TurtleEngine:
             arc_len = abs(r * math.radians(ext))
             step_count = max(8, min(360, int(arc_len / 3.0) + int(abs(ext) / 8.0)))
         else:
-            step_count = max(3, int(steps))
+            raw_steps = int(steps)
+            if raw_steps < 1 or raw_steps > MAX_CIRCLE_STEPS:
+                raise ValueError(
+                    f"circle steps {raw_steps} out of bounds (must be 1..{MAX_CIRCLE_STEPS})"
+                )
+            step_count = max(3, raw_steps)
 
         step_angle = ext / step_count
         step_chord = 2.0 * abs(r) * math.sin(math.radians(abs(step_angle) / 2.0))
@@ -399,40 +414,57 @@ class TurtleEngine:
 
 
 class LogoParser:
-    """Parser and evaluator for standard Logo DSL scripts."""
+    """Parser and evaluator for standard Logo DSL scripts with deterministic safety bounds."""
 
     def __init__(self, engine: Optional[TurtleEngine] = None) -> None:
         self.engine = engine if engine is not None else TurtleEngine()
         self.variables: Dict[str, float] = {}
         self.procedures: Dict[str, Tuple[List[str], List[str]]] = {}
+        self._step_count: int = 0
+        self._recursion_depth: int = 0
+
+    def _tick_step(self, cost: int = 1) -> None:
+        self._step_count += cost
+        if self._step_count > MAX_STEPS:
+            raise ValueError(f"Logo execution exceeded maximum step budget ({MAX_STEPS})")
 
     def _tokenize(self, script: str) -> List[str]:
-        """Tokenize Logo script into words, numbers, brackets, and operators."""
-        # Strip comments starting with ;, //, or # (unless # is a hex color)
+        """Tokenize Logo script into words, numbers, brackets, comparisons, and operators."""
         lines: List[str] = []
         for line in script.splitlines():
-            line_no_comment = re.sub(r"(;|//|(?<![a-zA-Z0-9_])#(?!([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b)).*$", "", line)
+            line_no_comment = re.sub(
+                r"(;|//|(?<![a-zA-Z0-9_])#(?!([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b)).*$",
+                "",
+                line,
+            )
             lines.append(line_no_comment)
         clean_script = " ".join(lines)
 
-
-        # Token regex matching brackets, strings, variables (:var), numbers/expressions, commands
-        pattern = r'\[|\]|\"[a-zA-Z0-9_-]+|:[a-zA-Z0-9_-]+|#[0-9a-fA-F]{3,8}|[a-zA-Z_][a-zA-Z0-9_]*|[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?|[^\s\[\]]+'
-        tokens = re.findall(pattern, clean_script)
-        return tokens
+        pattern = (
+            r'\[|\]|<=|>=|==|!=|[<>]|\"[a-zA-Z0-9_#-]+|:[a-zA-Z0-9_-]+|#[0-9a-fA-F]{3,8}'
+            r'|[a-zA-Z_][a-zA-Z0-9_]*|[-+]?[0-9]*\.?[0-9]+(?:[eE][-+]?[0-9]+)?|[+\-*/%()]|[^\s\[\]]+'
+        )
+        return re.findall(pattern, clean_script)
 
     def _eval_expr(self, val_str: str) -> float:
         """Safely evaluate arithmetic expressions or variable lookups."""
         val_clean = val_str.strip()
-        if val_clean.startswith(":"):
+        if not val_clean:
+            return 0.0
+        if re.match(r"^:[a-zA-Z_][a-zA-Z0-9_-]*$", val_clean):
             var_name = val_clean[1:]
-            return self.variables.get(var_name, 0.0)
+            return float(self.variables.get(var_name, 0.0))
         if val_clean in self.variables:
-            return self.variables[val_clean]
+            return float(self.variables[val_clean])
 
-        # Safe math evaluation
+        # Substitute :var references inside compound arithmetic expressions
+        expr_sub = re.sub(
+            r":([a-zA-Z_][a-zA-Z0-9_-]*)",
+            lambda m: str(float(self.variables.get(m.group(1), 0.0))),
+            val_clean,
+        )
+
         try:
-            # Whitelisted math tokens
             safe_dict = {
                 "pi": math.pi,
                 "e": math.e,
@@ -445,16 +477,70 @@ class LogoParser:
                 "deg": math.degrees,
             }
             safe_dict.update(self.variables)
-            # Only evaluate if contains basic math characters
-            if re.match(r"^[0-9\.\+\-\*\/\(\)\s_a-zA-Z:,%]+$", val_clean):
-                return float(safe_math_eval(val_clean, safe_dict))
+            if re.match(r"^[0-9\.\+\-\*\/\(\)\s_a-zA-Z,%]+$", expr_sub):
+                return float(safe_math_eval(expr_sub, safe_dict))
         except Exception:
             pass
 
         try:
-            return float(val_clean)
+            return float(expr_sub)
         except ValueError:
             return 0.0
+
+    def _read_expr_tokens(self, tokens: List[Any], start: int) -> Tuple[float, int]:
+        """Read a single value or infix arithmetic expression (e.g. `:len / 3`, `:depth - 1`)."""
+        n = len(tokens)
+        if start >= n or isinstance(tokens[start], list):
+            return 0.0, start
+
+        # Support parenthesized expression `( :len / 3 )`
+        if str(tokens[start]) == "(":
+            depth = 0
+            parts: List[str] = []
+            j = start
+            while j < n and not isinstance(tokens[j], list):
+                tok = str(tokens[j])
+                parts.append(tok)
+                if tok == "(":
+                    depth += 1
+                elif tok == ")":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+                j += 1
+            return self._eval_expr(" ".join(parts)), j
+
+        parts = [str(tokens[start])]
+        j = start + 1
+        while j + 1 < n and not isinstance(tokens[j], list) and str(tokens[j]) in ("+", "-", "*", "/", "%"):
+            if isinstance(tokens[j + 1], list):
+                break
+            parts.append(str(tokens[j]))
+            parts.append(str(tokens[j + 1]))
+            j += 2
+        return self._eval_expr(" ".join(parts)), j
+
+    def _eval_condition(self, tokens: List[Any], start: int) -> Tuple[bool, int]:
+        """Evaluate a Logo condition such as `:depth == 0`, `:depth <= 0`, `:n > 1`."""
+        lhs, idx = self._read_expr_tokens(tokens, start)
+        n = len(tokens)
+        if idx < n and not isinstance(tokens[idx], list) and str(tokens[idx]) in ("=", "==", "!=", "<", "<=", ">", ">="):
+            op = str(tokens[idx])
+            rhs, next_idx = self._read_expr_tokens(tokens, idx + 1)
+            if op in ("=", "=="):
+                return abs(lhs - rhs) < 1e-9, next_idx
+            if op == "!=":
+                return abs(lhs - rhs) >= 1e-9, next_idx
+            if op == "<":
+                return lhs < rhs, next_idx
+            if op == "<=":
+                return lhs <= rhs, next_idx
+            if op == ">":
+                return lhs > rhs, next_idx
+            if op == ">=":
+                return lhs >= rhs, next_idx
+        return bool(lhs), idx
 
     def parse_blocks(self, tokens: List[str]) -> List[Any]:
         """Convert a flat token list with nested brackets into a nested list structure."""
@@ -472,27 +558,35 @@ class LogoParser:
         return stack[0]
 
     def execute_tokens(self, tokens: List[Any]) -> None:
-        """Execute structured Logo command tokens."""
+        """Execute structured Logo command tokens with recursion and step bounds."""
         i = 0
         n = len(tokens)
 
         while i < n:
+            self._tick_step()
             token = tokens[i]
 
             if isinstance(token, list):
-                # Nested block standalone execution
                 self.execute_tokens(token)
                 i += 1
                 continue
 
             cmd = str(token).lower()
 
+            if cmd == "stop":
+                raise _LogoStopSignal()
+
+            elif cmd == "home":
+                self.engine.goto(0.0, 0.0)
+                self.engine.set_heading(0.0)
+                i += 1
+
             # Forward
-            if cmd in ("fd", "forward"):
+            elif cmd in ("fd", "forward"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    dist = self._eval_expr(str(tokens[i + 1]))
+                    dist, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.forward(dist)
-                    i += 2
+                    i = next_i
                 else:
                     self.engine.forward(10.0)
                     i += 1
@@ -500,9 +594,9 @@ class LogoParser:
             # Backward
             elif cmd in ("bk", "backward", "back"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    dist = self._eval_expr(str(tokens[i + 1]))
+                    dist, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.backward(dist)
-                    i += 2
+                    i = next_i
                 else:
                     self.engine.backward(10.0)
                     i += 1
@@ -510,9 +604,9 @@ class LogoParser:
             # Left
             elif cmd in ("lt", "left"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    angle = self._eval_expr(str(tokens[i + 1]))
+                    angle, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.left(angle)
-                    i += 2
+                    i = next_i
                 else:
                     self.engine.left(90.0)
                     i += 1
@@ -520,9 +614,9 @@ class LogoParser:
             # Right
             elif cmd in ("rt", "right"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    angle = self._eval_expr(str(tokens[i + 1]))
+                    angle, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.right(angle)
-                    i += 2
+                    i = next_i
                 else:
                     self.engine.right(90.0)
                     i += 1
@@ -540,19 +634,22 @@ class LogoParser:
             # Set Heading
             elif cmd in ("seth", "setheading", "heading"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    angle = self._eval_expr(str(tokens[i + 1]))
+                    angle, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.set_heading(angle)
-                    i += 2
+                    i = next_i
                 else:
                     i += 1
 
             # Goto / Setpos
             elif cmd in ("goto", "setpos", "setposition"):
-                if i + 2 < n and not isinstance(tokens[i + 1], list) and not isinstance(tokens[i + 2], list):
-                    x = self._eval_expr(str(tokens[i + 1]))
-                    y = self._eval_expr(str(tokens[i + 2]))
-                    self.engine.goto(x, y)
-                    i += 3
+                if i + 2 < n and not isinstance(tokens[i + 1], list):
+                    x, mid_i = self._read_expr_tokens(tokens, i + 1)
+                    if mid_i < n and not isinstance(tokens[mid_i], list):
+                        y, next_i = self._read_expr_tokens(tokens, mid_i)
+                        self.engine.goto(x, y)
+                        i = next_i
+                    else:
+                        i = mid_i
                 else:
                     i += 1
 
@@ -568,54 +665,54 @@ class LogoParser:
             # Width / Size
             elif cmd in ("width", "pensize", "size", "setwidth"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    w = self._eval_expr(str(tokens[i + 1]))
+                    w, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.set_width(w)
-                    i += 2
+                    i = next_i
                 else:
                     i += 1
 
             # Opacity
             elif cmd in ("opacity", "setopacity"):
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    op = self._eval_expr(str(tokens[i + 1]))
+                    op, next_i = self._read_expr_tokens(tokens, i + 1)
                     self.engine.set_opacity(op)
-                    i += 2
+                    i = next_i
                 else:
                     i += 1
 
             # Circle: circle <radius> [extent] [steps]
             elif cmd == "circle":
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    r = self._eval_expr(str(tokens[i + 1]))
+                    r, next_i = self._read_expr_tokens(tokens, i + 1)
                     ext = 360.0
                     steps = None
-                    adv = 2
-                    if i + 2 < n and not isinstance(tokens[i + 2], list) and str(tokens[i + 2]).lower() not in (
-                        "fd", "bk", "lt", "rt", "pu", "pd", "repeat", "circle", "dot"
-                    ):
-                        ext = self._eval_expr(str(tokens[i + 2]))
-                        adv = 3
-                        if i + 3 < n and not isinstance(tokens[i + 3], list) and str(tokens[i + 3]).lower() not in (
-                            "fd", "bk", "lt", "rt", "pu", "pd", "repeat", "circle", "dot"
-                        ):
-                            steps = int(self._eval_expr(str(tokens[i + 3])))
-                            adv = 4
+                    stop_words = {
+                        "fd", "forward", "bk", "backward", "back", "lt", "left", "rt", "right",
+                        "pu", "penup", "pd", "pendown", "repeat", "circle", "dot", "color",
+                        "pencolor", "width", "pensize", "push", "pop", "if", "ifelse", "make",
+                        "set", "let", "to", "end", "home", "stop", "begin_fill", "end_fill",
+                    }
+                    if next_i < n and not isinstance(tokens[next_i], list) and str(tokens[next_i]).lower() not in stop_words and str(tokens[next_i]).lower() not in self.procedures:
+                        ext, next_i = self._read_expr_tokens(tokens, next_i)
+                        if next_i < n and not isinstance(tokens[next_i], list) and str(tokens[next_i]).lower() not in stop_words and str(tokens[next_i]).lower() not in self.procedures:
+                            steps_val, next_i = self._read_expr_tokens(tokens, next_i)
+                            steps = int(steps_val)
                     self.engine.circle(r, extent=ext, steps=steps)
-                    i += adv
+                    self._tick_step(max(1, steps or 16))
+                    i = next_i
                 else:
                     i += 1
 
             # Dot: dot <size> [color]
             elif cmd == "dot":
                 if i + 1 < n and not isinstance(tokens[i + 1], list):
-                    size = self._eval_expr(str(tokens[i + 1]))
+                    size, next_i = self._read_expr_tokens(tokens, i + 1)
                     dot_col = None
-                    adv = 2
-                    if i + 2 < n and not isinstance(tokens[i + 2], list) and str(tokens[i + 2]).startswith("#"):
-                        dot_col = str(tokens[i + 2])
-                        adv = 3
+                    if next_i < n and not isinstance(tokens[next_i], list) and str(tokens[next_i]).startswith("#"):
+                        dot_col = str(tokens[next_i])
+                        next_i += 1
                     self.engine.dot(size, color=dot_col)
-                    i += adv
+                    i = next_i
                 else:
                     self.engine.dot(5.0)
                     i += 1
@@ -640,17 +737,58 @@ class LogoParser:
                 self.engine.end_fill()
                 i += 1
 
+            # Conditional: if <cond> [ <then> ]
+            elif cmd == "if":
+                cond, next_i = self._eval_condition(tokens, i + 1)
+                if next_i < n and isinstance(tokens[next_i], list):
+                    then_block = tokens[next_i]
+                    if cond:
+                        self.execute_tokens(then_block)
+                    i = next_i + 1
+                else:
+                    i = next_i
+
+            # Conditional: ifelse <cond> [ <then> ] [ <else> ]
+            elif cmd == "ifelse":
+                cond, next_i = self._eval_condition(tokens, i + 1)
+                if next_i + 1 < n and isinstance(tokens[next_i], list) and isinstance(tokens[next_i + 1], list):
+                    then_block = tokens[next_i]
+                    else_block = tokens[next_i + 1]
+                    self.execute_tokens(then_block if cond else else_block)
+                    i = next_i + 2
+                else:
+                    i = next_i
+
             # Repeat: repeat <count> [ <commands> ]
             elif cmd == "repeat":
                 if i + 2 < n:
-                    count = int(self._eval_expr(str(tokens[i + 1])))
-                    block = tokens[i + 2]
-                    if isinstance(block, list):
-                        for _ in range(max(0, count)):
-                            self.execute_tokens(block)
-                        i += 3
+                    count_f, next_i = self._read_expr_tokens(tokens, i + 1)
+                    count = int(count_f)
+                    if count < 0 or count > MAX_REPEAT:
+                        raise ValueError(
+                            f"repeat count {count} out of bounds (must be 0..{MAX_REPEAT})"
+                        )
+                    if next_i < n and isinstance(tokens[next_i], list):
+                        block = tokens[next_i]
+                        prev_rep = self.variables.get("repcount")
+                        prev_rep_upper = self.variables.get("REPCOUNT")
+                        try:
+                            for idx_rep in range(1, count + 1):
+                                self.variables["repcount"] = float(idx_rep)
+                                self.variables["REPCOUNT"] = float(idx_rep)
+                                self.execute_tokens(block)
+                        finally:
+                            if prev_rep is None:
+                                self.variables.pop("repcount", None)
+                            else:
+                                self.variables["repcount"] = prev_rep
+                            if prev_rep_upper is None:
+                                self.variables.pop("REPCOUNT", None)
+                            else:
+                                self.variables["REPCOUNT"] = prev_rep_upper
+                        i = next_i + 1
                     else:
-                        i += 2
+                        i = next_i
                 else:
                     i += 1
 
@@ -658,22 +796,24 @@ class LogoParser:
             elif cmd in ("make", "set", "let"):
                 if i + 2 < n:
                     var_name = str(tokens[i + 1]).lstrip('":')
-                    var_val = self._eval_expr(str(tokens[i + 2]))
+                    var_val, next_i = self._read_expr_tokens(tokens, i + 2)
                     self.variables[var_name] = var_val
-                    i += 3
+                    i = next_i
                 else:
                     i += 1
 
             # Procedure definition: to <proc_name> [:arg1 :arg2] ... end
             elif cmd == "to":
+                if i + 1 >= n:
+                    break
                 proc_name = str(tokens[i + 1]).lower()
                 param_names: List[str] = []
                 idx = i + 2
-                while idx < n and str(tokens[idx]).startswith(":"):
+                while idx < n and not isinstance(tokens[idx], list) and str(tokens[idx]).startswith(":"):
                     param_names.append(str(tokens[idx])[1:])
                     idx += 1
                 body_tokens: List[Any] = []
-                while idx < n and str(tokens[idx]).lower() != "end":
+                while idx < n and (isinstance(tokens[idx], list) or str(tokens[idx]).lower() != "end"):
                     body_tokens.append(tokens[idx])
                     idx += 1
                 self.procedures[proc_name] = (param_names, body_tokens)
@@ -681,27 +821,45 @@ class LogoParser:
 
             # Procedure invocation
             elif cmd in self.procedures:
+                if self._recursion_depth >= MAX_RECURSION_DEPTH:
+                    raise ValueError(
+                        f"Logo recursion depth limit exceeded ({MAX_RECURSION_DEPTH}) calling '{cmd}'"
+                    )
                 params, body = self.procedures[cmd]
                 saved_vars = dict(self.variables)
-                # Read arguments
-                adv = 1
-                for p_name in params:
-                    if i + adv < n and not isinstance(tokens[i + adv], list):
-                        self.variables[p_name] = self._eval_expr(str(tokens[i + adv]))
-                        adv += 1
-                self.execute_tokens(body)
-                self.variables = saved_vars
-                i += adv
+                next_i = i + 1
+                arg_vals: List[float] = []
+                for _ in params:
+                    if next_i < n and not isinstance(tokens[next_i], list):
+                        val, next_i = self._read_expr_tokens(tokens, next_i)
+                        arg_vals.append(val)
+                    else:
+                        arg_vals.append(0.0)
+                for p_name, p_val in zip(params, arg_vals):
+                    self.variables[p_name] = p_val
+                self._recursion_depth += 1
+                try:
+                    self.execute_tokens(body)
+                except _LogoStopSignal:
+                    pass
+                finally:
+                    self._recursion_depth -= 1
+                    self.variables = saved_vars
+                i = next_i
 
             else:
-                # Unknown or skipped token
                 i += 1
 
     def run(self, script: str) -> DrawingAST:
         """Parse and execute a Logo DSL script string."""
+        self._step_count = 0
+        self._recursion_depth = 0
         raw_tokens = self._tokenize(script)
         structured_tokens = self.parse_blocks(raw_tokens)
-        self.execute_tokens(structured_tokens)
+        try:
+            self.execute_tokens(structured_tokens)
+        except _LogoStopSignal:
+            pass
         return self.engine.get_drawing()
 
 
