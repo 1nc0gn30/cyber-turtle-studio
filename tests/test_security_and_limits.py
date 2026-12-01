@@ -64,7 +64,7 @@ def _raw_request(
 
 
 def test_version_unified():
-    assert __version__ == "2.6.0"
+    assert __version__ == "2.7.0"
 
 
 def test_security_headers_and_head_routes(live_server):

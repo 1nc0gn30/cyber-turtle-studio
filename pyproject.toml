@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyber-turtle-studio"
-version = "2.6.0"
+version = "2.7.0"
 description = "High-precision Turtle graphics, L-System fractal synthesizer, CNC G-Code plotter, and MCP server."
 readme = "README.md"
 requires-python = ">=3.9"

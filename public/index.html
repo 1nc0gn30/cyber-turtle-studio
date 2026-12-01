@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Cyber Turtle Studio v2.6.0 | L-System, Logo DSL &amp; CNC Plotter Workstation</title>
+  <title>Cyber Turtle Studio v2.7.0 | L-System, Logo DSL &amp; CNC Plotter Workstation</title>
   <meta name="description" content="Zero-egress L-System fractal synthesizer, bounded Logo DSL compiler, Truchet tiles, BFS mazes, 2-Opt TSP plotter optimizer, sanitized SVG, CNC G-Code, and 2x4 Unicode Braille workstation.">
   <link rel="canonical" href="https://cyber-turtle-studio.netlify.app/">
 
   <!-- OpenGraph & Twitter Cards -->
-  <meta property="og:title" content="Cyber Turtle Studio v2.6.0 | L-System, Logo DSL &amp; CNC Plotter Workstation">
+  <meta property="og:title" content="Cyber Turtle Studio v2.7.0 | L-System, Logo DSL &amp; CNC Plotter Workstation">
   <meta property="og:description" content="Synthesize 28 L-System fractals, run bounded Logo DSL scripts, optimize CNC air-travel with 2-Opt TSP, and export sanitized SVG, auto-fit G-Code, and 2x4 Braille.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://cyber-turtle-studio.netlify.app/">
@@ -16,7 +16,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:site" content="@1nc0gn30">
   <meta name="twitter:creator" content="@1nc0gn30">
-  <meta name="twitter:title" content="Cyber Turtle Studio v2.6.0 | L-System &amp; CNC Plotter Engine">
+  <meta name="twitter:title" content="Cyber Turtle Studio v2.7.0 | L-System &amp; CNC Plotter Engine">
   <meta name="twitter:description" content="Deterministic L-System fractals, Logo DSL, Truchet tiles, BFS mazes, 2-Opt TSP air-travel optimization, and CNC G-Code with zero cloud egress.">
   <meta name="twitter:image" content="https://cyber-turtle-studio.netlify.app/assets/banner.png">
 
@@ -32,7 +32,7 @@
       {
         "@type": ["WebApplication", "SoftwareApplication"],
         "name": "Cyber Turtle Studio",
-        "softwareVersion": "2.6.0",
+        "softwareVersion": "2.7.0",
         "url": "https://cyber-turtle-studio.netlify.app/",
         "applicationCategory": "DesignApplication",
         "operatingSystem": "Linux, macOS, Windows, Termux, Web Browser",
@@ -122,7 +122,7 @@
       <div>
         <h1 class="ct-brand-title">
           Cyber Turtle Studio
-          <span class="ct-version-pill">v2.6.0 • 100% OPEN ACCESS</span>
+          <span class="ct-version-pill">v2.7.0 • 100% OPEN ACCESS</span>
         </h1>
         <p class="ct-brand-sub">L-Systems (28 Presets) • Bounded Logo DSL • Truchet • BFS Maze • Spirograph • 2-Opt TSP • CNC G-Code</p>
       </div>
@@ -334,6 +334,7 @@
           <button type="button" id="btn-dl-svg" class="ct-btn ct-btn-primary">SVG</button>
           <button type="button" id="btn-dl-png" class="ct-btn ct-btn-sky">PNG</button>
           <button type="button" id="btn-dl-gcode" class="ct-btn ct-btn-gold">G-Code</button>
+          <button type="button" id="btn-share-link" class="ct-btn ct-btn-sky" title="Copy a shareable link that restores this exact design">Copy Share Link</button>
         </div>
       </div>
 
@@ -786,6 +787,62 @@
         $('runtime-label').textContent = `Client JS v${Engine.VERSION} (Zero Egress)`;
       }
 
+      function collectCurrentDesign() {
+        if (state.mode === 'logo') {
+          return { mode: 'logo', p: { script: $('logo-script').value, sample: $('logo-sample-select').value } };
+        }
+        if (state.mode === 'truchet') {
+          return { mode: 'truchet', p: { rows: $('truchet-rows').value, cols: $('truchet-cols').value, style: $('truchet-style').value, seed: $('truchet-seed').value } };
+        }
+        if (state.mode === 'maze') {
+          return { mode: 'maze', p: { rows: $('maze-rows').value, cols: $('maze-cols').value, algo: $('maze-algo').value, seed: $('maze-seed').value, solve: $('maze-solve').value } };
+        }
+        if (state.mode === 'spirograph') {
+          return { mode: 'spirograph', p: { outer: $('spiro-outer').value, inner: $('spiro-inner').value, pen: $('spiro-pen').value, steps: $('spiro-steps').value } };
+        }
+        return { mode: 'lsystem', p: { axiom: $('lsystem-axiom').value, rules: $('lsystem-rules').value, angle: $('lsystem-angle').value, iter: $('lsystem-iter').value, step: $('lsystem-step').value, heading: $('lsystem-heading').value } };
+      }
+
+      function applySharedDesign(d) {
+        const p = (d && d.p) || {};
+        const set = (id, v) => { if (v !== undefined && v !== null) $(id).value = v; };
+        if (d.mode === 'logo') {
+          set('logo-script', p.script);
+          if (p.sample) { const sel = $('logo-sample-select'); if ([...sel.options].some((o) => o.value === p.sample)) sel.value = p.sample; }
+        } else if (d.mode === 'truchet') {
+          set('truchet-rows', p.rows); set('truchet-cols', p.cols);
+          if (p.style) $('truchet-style').value = p.style;
+          set('truchet-seed', p.seed);
+        } else if (d.mode === 'maze') {
+          set('maze-rows', p.rows); set('maze-cols', p.cols);
+          if (p.algo) $('maze-algo').value = p.algo;
+          set('maze-seed', p.seed);
+          if (p.solve !== undefined) $('maze-solve').value = p.solve ? 'true' : 'false';
+        } else if (d.mode === 'spirograph') {
+          set('spiro-outer', p.outer); set('spiro-inner', p.inner); set('spiro-pen', p.pen); set('spiro-steps', p.steps);
+        } else {
+          set('lsystem-axiom', p.axiom); set('lsystem-rules', p.rules);
+          set('lsystem-angle', p.angle); set('lsystem-iter', p.iter); set('lsystem-step', p.step); set('lsystem-heading', p.heading);
+          if (p.angle !== undefined) $('val-angle').textContent = `${p.angle}°`;
+          if (p.iter !== undefined) $('val-iter').textContent = `${p.iter}`;
+        }
+        switchMode(d.mode);
+      }
+
+      function restoreSharedDesign() {
+        const m = (window.location.hash || '').match(/#d=([^&]+)/);
+        if (!m) return false;
+        let out;
+        try { out = Engine.decodeDesign(m[1]); } catch (_) { return false; }
+        if (!out || !out.isValid) {
+          showToast('Shared design ignored: ' + ((out && out.error) || 'invalid link'));
+          return false;
+        }
+        applySharedDesign(out.design);
+        showToast('Shared design restored');
+        return true;
+      }
+
       // Wire events
       document.querySelectorAll('.ct-tab').forEach((btn) => {
         btn.addEventListener('click', () => switchMode(btn.getAttribute('data-mode')));
@@ -862,7 +919,7 @@
       const tutorial = window.createSovereignTutorial
         ? window.createSovereignTutorial({
             toolId: 'cyber-turtle-studio',
-            toolName: 'Cyber Turtle Studio v2.6.0',
+            toolName: 'Cyber Turtle Studio v2.7.0',
             tagline: 'L-Systems • Bounded Logo DSL • 2-Opt TSP • CNC G-Code',
             accentColor: '#10B981',
             steps: [
@@ -873,12 +930,27 @@
           })
         : null;
       $('btn-quickstart').addEventListener('click', () => tutorial && tutorial.open());
+      $('btn-share-link').addEventListener('click', () => {
+        const out = Engine.encodeDesign(collectCurrentDesign());
+        if (!out.isValid) {
+          showToast('Cannot share: ' + out.error);
+          return;
+        }
+        const url = window.location.origin + window.location.pathname + '#d=' + out.hash;
+        try { window.location.hash = 'd=' + out.hash; } catch (_) {}
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(() => showToast('Share link copied')).catch(() => showToast('Share link is in the address bar'));
+        } else {
+          showToast('Share link is in the address bar');
+        }
+      });
 
       // Bootstrap
       applyTheme(document.documentElement.getAttribute('data-theme') || 'dark', false);
       populatePresets();
       loadPresetIntoForm('koch_snowflake');
       $('logo-script').value = Engine.LOGO_SAMPLES.flower.code;
+      restoreSharedDesign();
       probeBackend().finally(() => synthesize());
     })();
   </script>

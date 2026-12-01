@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cyber Turtle Studio v2.6.0 — Sovereign Multi-OS CLI Launcher.
+"""Cyber Turtle Studio v2.7.0 — Sovereign Multi-OS CLI Launcher.
 
 Resolves runtime root dynamically (/opt/cyber-turtle-studio -> $CYBER_TURTLE_HOME
 -> script-relative repo -> user workspace) without leaking literal home paths.
@@ -17,7 +17,7 @@ from typing import Optional
 
 TOOL_ID = "cyber-turtle-studio"
 TOOL_NAME = "Cyber Turtle Studio"
-TOOL_VERSION = "2.6.0"
+TOOL_VERSION = "2.7.0"
 TOOL_CATEGORY = "Media & 3D"
 DEFAULT_PORT = 8129
 LOCAL_URL = f"http://127.0.0.1:{DEFAULT_PORT}"

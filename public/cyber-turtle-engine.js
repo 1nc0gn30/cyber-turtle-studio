@@ -1,5 +1,5 @@
 /**
- * Cyber Turtle Studio v2.6.0 — Deterministic Algorithmic Geometry Engine
+ * Cyber Turtle Studio v2.7.0 — Deterministic Algorithmic Geometry Engine
  * Shared zero-dependency browser/Node engine implementing:
  *  - 28 built-in L-System presets (including Pythagoras Tree 0/1 drawing)
  *  - Bounded L-System expansion (MAX_ITERATIONS=14, MAX_SYMBOLS=250000)
@@ -24,7 +24,7 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const VERSION = '2.6.0';
+  const VERSION = '2.7.0';
   const MAX_REPEAT = 10000;
   const MAX_STEPS = 100000;
   const MAX_RECURSION_DEPTH = 64;
@@ -1221,6 +1221,61 @@
     ].filter(Boolean).join('\n');
   }
 
+  const SHARE_SCHEMA = {
+    lsystem: { axiom: ['str', 64], rules: ['str', 2000], angle: ['num', 5, 180], iter: ['int', 0, 12], step: ['num', 1, 100], heading: ['num', -360, 360] },
+    logo: { script: ['str', 8000], sample: ['str', 24] },
+    truchet: { rows: ['int', 1, 60], cols: ['int', 1, 60], style: ['enum', ['arcs', 'concentric_arcs', 'diagonal', 'cross_line']], seed: ['int', 0, 999999] },
+    maze: { rows: ['int', 2, 50], cols: ['int', 2, 50], algo: ['enum', ['recursive_backtracker', 'braided', 'wilson']], seed: ['int', 0, 999999], solve: ['bool'] },
+    spirograph: { outer: ['num', 10, 300], inner: ['num', 2, 200], pen: ['num', 1, 200], steps: ['int', 60, 6000] },
+  };
+  const SHARE_MAX_LEN = 8000;
+
+  function shareClampNum(v, lo, hi, fb) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fb;
+    return Math.min(hi, Math.max(lo, n));
+  }
+
+  function sanitizeShareParams(mode, p) {
+    const schema = SHARE_SCHEMA[mode];
+    const clean = {};
+    if (!schema || !p || typeof p !== 'object') return clean;
+    for (const key of Object.keys(schema)) {
+      const rule = schema[key];
+      const v = p[key];
+      if (v === undefined || v === null) continue;
+      if (rule[0] === 'str') clean[key] = String(v).slice(0, rule[1]);
+      else if (rule[0] === 'bool') clean[key] = v === true || v === 'true';
+      else if (rule[0] === 'enum') { if (rule[1].indexOf(String(v)) !== -1) clean[key] = String(v); }
+      else if (rule[0] === 'int') clean[key] = Math.round(shareClampNum(v, rule[1], rule[2], rule[1]));
+      else clean[key] = shareClampNum(v, rule[1], rule[2], rule[1]);
+    }
+    return clean;
+  }
+
+  function encodeDesign(state) {
+    if (!state || typeof state !== 'object' || !SHARE_SCHEMA[state.mode] || !state.p || typeof state.p !== 'object') {
+      return { isValid: false, error: 'encodeDesign requires {mode, p} with a known mode' };
+    }
+    const p = sanitizeShareParams(state.mode, state.p);
+    let json;
+    try { json = JSON.stringify({ v: 1, mode: state.mode, p }); }
+    catch (_) { return { isValid: false, error: 'design is not JSON-serializable' }; }
+    if (json.length > SHARE_MAX_LEN) return { isValid: false, error: 'design exceeds share-link size cap' };
+    return { isValid: true, hash: encodeURIComponent(json), mode: state.mode };
+  }
+
+  function decodeDesign(str) {
+    if (typeof str !== 'string' || !str) return { isValid: false, error: 'empty share string' };
+    let obj;
+    try { obj = JSON.parse(decodeURIComponent(str)); }
+    catch (_) { return { isValid: false, error: 'share string is not valid encoded JSON' }; }
+    if (!obj || typeof obj !== 'object' || obj.v !== 1 || !SHARE_SCHEMA[obj.mode]) {
+      return { isValid: false, error: 'unknown or missing design version/mode' };
+    }
+    return { isValid: true, design: { v: 1, mode: obj.mode, p: sanitizeShareParams(obj.mode, obj.p) } };
+  }
+
   return {
     VERSION,
     MAX_REPEAT,
@@ -1245,5 +1300,7 @@
     exportGCode,
     rasterizeBraille,
     exportSvgString,
+    encodeDesign,
+    decodeDesign,
   };
 });

@@ -1,6 +1,6 @@
 {
   "name": "cyber-turtle-studio",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "description": "L-System Fractal Engine, Logo DSL Compiler, CNC Pen-Plotter Toolpath Optimizer & MCP Server",
   "main": "electron/main.cjs",
   "bin": {

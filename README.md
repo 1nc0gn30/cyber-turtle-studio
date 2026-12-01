@@ -1,4 +1,4 @@
-# Cyber Turtle Studio `v2.6.0`
+# Cyber Turtle Studio `v2.7.0`
 
 ![Cyber Turtle Studio Banner](assets/hero-banner.svg)
 

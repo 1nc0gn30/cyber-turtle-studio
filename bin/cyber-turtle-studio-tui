@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cyber Turtle Studio v2.6.0 — Real Unicode U+2800 Braille Fractal & :8129 Dashboard TUI.
+"""Cyber Turtle Studio v2.7.0 — Real Unicode U+2800 Braille Fractal & :8129 Dashboard TUI.
 
 Imports cyber_turtle_studio directly to render real 2x4 sub-pixel Unicode Braille
 vector fractals, compute live 2-Opt TSP air-travel telemetry, and probe 127.0.0.1:8129/health.
@@ -51,13 +51,13 @@ def _probe_health(port: int = DEFAULT_PORT) -> Dict[str, Any]:
     try:
         with urllib.request.urlopen(url, timeout=0.6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            return {"online": resp.status == 200, "status": data.get("status", "ok"), "version": data.get("version", "2.6.0")}
+            return {"online": resp.status == 200, "status": data.get("status", "ok"), "version": data.get("version", "2.7.0")}
     except Exception:
-        return {"online": False, "status": "idle", "version": "2.6.0"}
+        return {"online": False, "status": "idle", "version": "2.7.0"}
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Cyber Turtle Studio v2.6.0 — Unicode U+2800 Braille TUI")
+    ap = argparse.ArgumentParser(description="Cyber Turtle Studio v2.7.0 — Unicode U+2800 Braille TUI")
     ap.add_argument("--preset", default="koch_snowflake", help="Preset ID to render (default: koch_snowflake)")
     ap.add_argument("--width", type=int, default=54, help="Braille character columns (default: 54)")
     ap.add_argument("--height", type=int, default=16, help="Braille character rows (default: 16)")
