@@ -54,7 +54,10 @@ def _raw_request(
 ) -> tuple[int, dict[str, str], str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request(method, path, body=body, headers=headers or {})
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8", errors="replace")
         hdrs = {k.lower(): v for k, v in resp.getheaders()}
